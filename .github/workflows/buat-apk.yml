@@ -1,0 +1,64 @@
+name: Buat APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Siapkan proyek
+        id: siap
+        run: |
+          if [ -f walking-peter-3d-android.zip ]; then unzip -oq walking-peter-3d-android.zip -d .; fi
+          if [ -f android/gradlew ] && [ -f package-lock.json ]; then
+            echo "ada=ya" >> "$GITHUB_OUTPUT"
+          else
+            echo "ada=tidak" >> "$GITHUB_OUTPUT"
+            echo "::warning::File walking-peter-3d-android.zip belum diunggah. Unggah dulu, APK akan dibuat otomatis."
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.siap.outputs.ada == 'ya'
+        with: { node-version: '24' }
+
+      - uses: actions/setup-java@v4
+        if: steps.siap.outputs.ada == 'ya'
+        with: { distribution: temurin, java-version: '21' }
+
+      - name: Salin game ke proyek Android
+        if: steps.siap.outputs.ada == 'ya'
+        run: |
+          npm ci
+          npx cap sync android
+
+      - name: Buat APK
+        if: steps.siap.outputs.ada == 'ya'
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          TUGAS="assembleRelease"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+            export KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
+            TUGAS="assembleRelease bundleRelease"
+          fi
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon $TUGAS
+          mkdir -p ../hasil
+          cp app/build/outputs/apk/release/*.apk "../hasil/WalkingPeter3D-${VERSION_CODE}.apk"
+          cp app/build/outputs/bundle/release/*.aab "../hasil/WalkingPeter3D-${VERSION_CODE}.aab" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: steps.siap.outputs.ada == 'ya'
+        with:
+          name: WalkingPeter3D-APK
+          path: hasil/*
+          if-no-files-found: error
